@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const express = require("express");
@@ -24,7 +23,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use(session({
-    secret: process.env.SESSION_SECRET,
+    secret: process.env.SESSION_SECRET || "entregaja_sessao_2026",
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -47,20 +46,21 @@ app.get("/", (req, res) => {
     });
 });
 
-// TESTAR CONEXÃO COM O BANCO
 app.get("/api/status-db", async (req, res) => {
     try {
-        const resultado = await pool.query("SELECT NOW() AS horario");
+        const resultado = await pool.query("SELECT NOW()");
 
         res.json({
-            mensagem: "Conexão com PostgreSQL realizada com sucesso!",
-            horario: resultado.rows[0].horario
+            conectado: true,
+            mensagem: "Banco conectado com sucesso!",
+            horario: resultado.rows[0].now
         });
     } catch (erro) {
-        console.error("Erro ao testar banco:", erro.message);
+        console.error("Erro no banco:", erro.message);
 
         res.status(500).json({
-            mensagem: "Não foi possível conectar ao PostgreSQL."
+            conectado: false,
+            mensagem: "Erro na conexão com PostgreSQL."
         });
     }
 });

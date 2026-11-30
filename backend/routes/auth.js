@@ -1,11 +1,72 @@
-
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const pool = require("../db");
 
 const router = express.Router();
 
-// LOGIN
+// CADASTRAR USUÁRIO
+router.post("/register", async (req, res) => {
+    try {
+        const { nome, email, senha } = req.body;
+
+        if (!nome || !email || !senha) {
+            return res.status(400).json({
+                mensagem: "Preencha todos os campos."
+            });
+        }
+
+        if (senha.length < 6) {
+            return res.status(400).json({
+                mensagem: "A senha deve ter pelo menos 6 caracteres."
+            });
+        }
+
+        const emailFormatado = email.trim().toLowerCase();
+
+        const usuarioExistente = await pool.query(
+            "SELECT id FROM usuarios WHERE email = $1",
+            [emailFormatado]
+        );
+
+        if (usuarioExistente.rows.length > 0) {
+            return res.status(409).json({
+                mensagem: "Este e-mail já está cadastrado."
+            });
+        }
+
+        const senhaCriptografada = await bcrypt.hash(senha, 10);
+
+        const resultado = await pool.query(
+            `INSERT INTO usuarios (nome, email, senha, tipo_usuario)
+             VALUES ($1, $2, $3, 'aluno')
+             RETURNING id, nome, email, tipo_usuario`,
+            [nome.trim(), emailFormatado, senhaCriptografada]
+        );
+
+        const usuario = resultado.rows[0];
+
+        await pool.query(
+            "INSERT INTO configuracoes (usuario_id) VALUES ($1)",
+            [usuario.id]
+        );
+
+        req.session.usuario = usuario;
+
+        return res.status(201).json({
+            mensagem: "Cadastro realizado com sucesso!",
+            usuario
+        });
+
+    } catch (erro) {
+        console.error("Erro no cadastro:", erro);
+
+        return res.status(500).json({
+            mensagem: "Erro ao realizar cadastro."
+        });
+    }
+});
+
+// FAZER LOGIN
 router.post("/login", async (req, res) => {
     try {
         const { email, senha } = req.body;
@@ -17,8 +78,10 @@ router.post("/login", async (req, res) => {
         }
 
         const resultado = await pool.query(
-            "SELECT * FROM usuarios WHERE email = $1",
-            [email]
+            `SELECT id, nome, email, senha, tipo_usuario, ativo
+             FROM usuarios
+             WHERE email = $1`,
+            [email.trim().toLowerCase()]
         );
 
         if (resultado.rows.length === 0) {
@@ -27,17 +90,37 @@ router.post("/login", async (req, res) => {
             });
         }
 
-        const usuario = resultado.rows[0];
+        const usuarioEncontrado = resultado.rows[0];
+
+        if (!usuarioEncontrado.ativo) {
+            return res.status(403).json({
+                mensagem: "Esta conta está desativada."
+            });
+        }
 
         let senhaValida = false;
 
-        if (usuario.senha.startsWith("$2")) {
+        // Compatibilidade temporária com senhas antigas em texto puro
+        if (
+            usuarioEncontrado.senha.startsWith("$2a$") ||
+            usuarioEncontrado.senha.startsWith("$2b$") ||
+            usuarioEncontrado.senha.startsWith("$2y$")
+        ) {
             senhaValida = await bcrypt.compare(
                 senha,
-                usuario.senha
+                usuarioEncontrado.senha
             );
         } else {
-            senhaValida = senha === usuario.senha;
+            senhaValida = senha === usuarioEncontrado.senha;
+
+            if (senhaValida) {
+                const novaSenha = await bcrypt.hash(senha, 10);
+
+                await pool.query(
+                    "UPDATE usuarios SET senha = $1 WHERE id = $2",
+                    [novaSenha, usuarioEncontrado.id]
+                );
+            }
         }
 
         if (!senhaValida) {
@@ -46,27 +129,30 @@ router.post("/login", async (req, res) => {
             });
         }
 
-        req.session.usuario = {
-            id: usuario.id,
-            nome: usuario.nome,
-            email: usuario.email
+        const usuario = {
+            id: usuarioEncontrado.id,
+            nome: usuarioEncontrado.nome,
+            email: usuarioEncontrado.email,
+            tipo_usuario: usuarioEncontrado.tipo_usuario
         };
 
-        return res.status(200).json({
+        req.session.usuario = usuario;
+
+        return res.json({
             mensagem: "Login realizado com sucesso!",
-            usuario: req.session.usuario
+            usuario
         });
 
-    } catch (error) {
-        console.error("Erro no login:", error);
+    } catch (erro) {
+        console.error("Erro no login:", erro);
 
         return res.status(500).json({
-            mensagem: "Erro interno ao realizar login."
+            mensagem: "Erro ao realizar login."
         });
     }
 });
 
-// USUÁRIO LOGADO
+// VERIFICAR USUÁRIO LOGADO
 router.get("/me", (req, res) => {
     if (!req.session.usuario) {
         return res.status(401).json({
@@ -74,22 +160,24 @@ router.get("/me", (req, res) => {
         });
     }
 
-    res.json(req.session.usuario);
+    return res.json({
+        usuario: req.session.usuario
+    });
 });
 
-// LOGOUT
+// ENCERRAR SESSÃO
 router.post("/logout", (req, res) => {
-    req.session.destroy((error) => {
-        if (error) {
+    req.session.destroy((erro) => {
+        if (erro) {
             return res.status(500).json({
-                mensagem: "Não foi possível sair."
+                mensagem: "Não foi possível sair da conta."
             });
         }
 
         res.clearCookie("connect.sid");
 
         return res.json({
-            mensagem: "Logout realizado com sucesso."
+            mensagem: "Logout realizado com sucesso!"
         });
     });
 });

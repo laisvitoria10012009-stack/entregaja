@@ -1,9 +1,5 @@
+const { Pool } = require("pg");
 
-const pg = require("pg");
-
-const { Pool } = pg;
-
-// Configuração do PostgreSQL
 const pool = new Pool({
     user: "postgres",
     host: "localhost",
